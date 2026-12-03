@@ -15,7 +15,7 @@ rust-version.workspace = true
 [features]
 # NOTE: Please keep this in sync with the feature list in `.github/workflows/codecov.yml`, see
 # comment in that file for more information.
-default = ["tracing-log", "platform-verifier", "runtime-tokio", "rustls", "ring", "bloom"]
+default = ["tracing-log", "platform-verifier", "runtime-tokio", "rustls", "aws-lc-rs", "bloom"]
 # Enables conveniences like `EndpointConfig::default`, and together with
 # enabling the `rustls` feature, this also enables the `aws-lc-rs` crypto provider
 # for the rustls TLS backend, making `Endpoint::client` and `Endpoint::server` available,
