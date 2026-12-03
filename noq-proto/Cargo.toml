@@ -13,7 +13,7 @@ workspace = ".."
 [features]
 # NOTE: Please keep this in sync with the feature list in `.github/workflows/codecov.yml`, see
 # comment in that file for more information.
-default = ["rustls", "ring", "tracing-log", "bloom"]
+default = ["rustls", "aws-lc-rs", "tracing-log", "bloom"]
 arbitrary = ["dep:arbitrary"]
 # Enables conveniences like `EndpointConfig::default`, and together with
 # enabling the `rustls` feature, this also enables the `aws-lc-rs` crypto provider
