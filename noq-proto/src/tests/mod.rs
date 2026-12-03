@@ -1154,6 +1154,92 @@ fn server_alpn_unset() {
     );
 }
 
+/// An ALPN mismatch whose ClientHello spans two Initial packets is rejected
+/// at the connection level, not by the endpoint's initial_close. The
+/// error-driven close must still be transmitted: the server's
+/// frame_tx.connection_close reaches 1 and the client fails fast with the
+/// crypto alert instead of waiting out the idle timeout.
+///
+/// The split is forced deterministically: a hybrid-first kx list makes the
+/// client offer the X25519MLKEM768 keyshare (plus its free X25519
+/// component), which no longer fits one Initial packet.
+#[cfg(feature = "aws-lc-rs")]
+#[test]
+fn alpn_mismatch_split_clienthello_sends_close() {
+    let _guard = subscribe();
+    let server_config = ServerConfig::with_crypto(Arc::new(server_crypto_with_alpn(vec![
+        "foo".into(),
+    ])));
+
+    let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);
+
+    #[derive(Debug)]
+    struct AcceptAll;
+    impl rustls::client::danger::ServerCertVerifier for AcceptAll {
+        fn verify_server_cert(
+            &self,
+            _end_entity: &rustls::pki_types::CertificateDer<'_>,
+            _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+            _server_name: &rustls::pki_types::ServerName<'_>,
+            _ocsp_response: &[u8],
+            _now: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _message: &[u8],
+            _cert: &rustls::pki_types::CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _message: &[u8],
+            _cert: &rustls::pki_types::CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            vec![rustls::SignatureScheme::ED25519]
+        }
+    }
+
+    let provider = {
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider.kx_groups = vec![
+            rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768,
+            rustls::crypto::aws_lc_rs::kx_group::X25519,
+        ];
+        Arc::new(provider)
+    };
+    let mut inner = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AcceptAll))
+        .with_no_client_auth();
+    inner.alpn_protocols = vec![b"quux".to_vec()];
+    let client_ch = pair.begin_connect(ClientConfig::new(Arc::new(
+        crate::crypto::rustls::QuicClientConfig::try_from(inner).unwrap(),
+    )));
+
+    pair.drive();
+    assert_matches!(
+        pair.client_conn_mut(client_ch).poll(),
+        Some(Event::ConnectionLost { reason: ConnectionError::ConnectionClosed(err) }) if err.error_code == TransportErrorCode::crypto(0x78)
+    );
+    let server_ch = pair.server.assert_accept();
+    assert_eq!(
+        pair.server_conn_mut(server_ch).stats().frame_tx.connection_close,
+        1,
+        "the connection-level rejection must transmit a CONNECTION_CLOSE"
+    );
+}
+
+
 #[test]
 fn client_alpn_unset() {
     let _guard = subscribe();
