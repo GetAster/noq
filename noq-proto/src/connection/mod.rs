@@ -4566,6 +4566,15 @@ impl Connection {
                 ConnectionError::TransportError(err) => {
                     debug!("closing connection due to transport error: {}", err);
                     self.state.move_to_closed(err);
+                    // The close must actually be sent: unlike the API path
+                    // (close_inner), the error-driven path never set
+                    // connection_close_pending, so poll_transmit returned None
+                    // for the Closed state and the peer only learned of the
+                    // close through the idle timeout. A ClientHello split
+                    // across Initial packets (a large keyshare) reaches this
+                    // path instead of the endpoint's initial_close, and the
+                    // dialing peer hung until its own timeout.
+                    self.connection_close_pending = true;
                 }
                 ConnectionError::VersionMismatch => {
                     self.state
