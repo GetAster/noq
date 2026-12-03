@@ -1739,6 +1739,12 @@ fn idle_timeout() {
             reason: ConnectionError::TimedOut,
         })
     );
+    // An idle timeout is an implicit close: RFC 9000 10.1 forbids sending
+    // CONNECTION_CLOSE for it. The error-driven close fix must not change
+    // this (a transmitted close would surface as ConnectionClosed above and
+    // as a frame_tx counter here).
+    assert_eq!(pair.client_conn_mut(client_ch).stats().frame_tx.connection_close, 0);
+    assert_eq!(pair.server_conn_mut(server_ch).stats().frame_tx.connection_close, 0);
     assert_matches!(
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::ConnectionLost {
