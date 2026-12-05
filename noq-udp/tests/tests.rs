@@ -81,6 +81,42 @@ fn basic_src_ip() {
 
 #[test]
 #[cfg(apple)]
+fn ipv4_send_preserves_explicit_binding() {
+    let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    let bound = sender.local_addr().unwrap();
+    let state = UdpSocketState::new((&sender).into()).unwrap();
+    #[cfg(apple_fast)]
+    // SAFETY: The test sends a single datagram on a supported Apple test host.
+    unsafe {
+        state.set_apple_fast_path();
+    }
+
+    state
+        .try_send(
+            (&sender).into(),
+            &Transmit {
+                destination: receiver.local_addr().unwrap(),
+                ecn: None,
+                contents: b"hello",
+                segment_size: None,
+                src_ip: Some(bound.ip()),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(sender.local_addr().unwrap(), bound);
+    let mut buf = [0; 32];
+    let (len, source) = receiver.recv_from(&mut buf).unwrap();
+    assert_eq!(&buf[..len], b"hello");
+    assert_eq!(source, bound);
+}
+
+#[test]
+#[cfg(apple)]
 fn ipv4_source_address_override() {
     use nix::{ifaddrs::getifaddrs, net::if_::InterfaceFlags};
 

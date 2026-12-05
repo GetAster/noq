@@ -10,7 +10,10 @@ use socket2::SockRef;
 use crate::{
     RecvMeta, Transmit, UdpSocketState,
     cmsg::{self, MsgHdr},
-    imp::{BATCH_SIZE, IpTosTy, decode_recv, recv_single, retry_if_interrupted, send_single},
+    imp::{
+        BATCH_SIZE, IpTosTy, decode_recv, encode_apple_ipv4_src_ip, recv_single,
+        retry_if_interrupted, send_single,
+    },
 };
 
 pub(crate) fn send(
@@ -35,6 +38,7 @@ fn send_via_sendmsg_x(
     let mut iovs = unsafe { mem::zeroed::<[libc::iovec; BATCH_SIZE]>() };
     let mut ctrls = [cmsg::Aligned([0u8; cmsg::LEN]); BATCH_SIZE];
     let addr = socket2::SockAddr::from(transmit.destination);
+    let encode_src_ip = encode_apple_ipv4_src_ip(&io, transmit)?;
     let segment_size = transmit.segment_size.unwrap_or(transmit.contents.len());
     let mut cnt = 0;
     debug_assert!(transmit.contents.len().div_ceil(segment_size) <= BATCH_SIZE);
@@ -56,7 +60,7 @@ fn send_via_sendmsg_x(
             &mut hdrs[i],
             &mut iovs[i],
             &mut ctrls[i],
-            true,
+            encode_src_ip,
             state.sendmsg_einval(),
         );
         hdrs[i].msg_datalen = chunk.len();
@@ -77,7 +81,7 @@ fn prepare_msg_x(
     hdr: &mut msghdr_x,
     iov: &mut libc::iovec,
     ctrl: &mut cmsg::Aligned<[u8; cmsg::LEN]>,
-    #[allow(unused_variables)] encode_src_ip: bool,
+    encode_src_ip: bool,
     sendmsg_einval: bool,
 ) {
     iov.iov_base = transmit.contents.as_ptr() as *const _ as *mut _;
@@ -106,7 +110,7 @@ fn prepare_msg_x(
 
     if let Some(ip) = &transmit.src_ip {
         match ip {
-            IpAddr::V4(v4) => {
+            IpAddr::V4(v4) if encode_src_ip => {
                 let pktinfo = libc::in_pktinfo {
                     ipi_ifindex: 0,
                     ipi_spec_dst: libc::in_addr {
@@ -116,6 +120,7 @@ fn prepare_msg_x(
                 };
                 encoder.push(libc::IPPROTO_IP, libc::IP_PKTINFO, pktinfo);
             }
+            IpAddr::V4(_) => {}
             IpAddr::V6(v6) => {
                 let pktinfo = libc::in6_pktinfo {
                     ipi6_ifindex: 0,

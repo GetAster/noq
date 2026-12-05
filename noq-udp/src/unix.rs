@@ -529,6 +529,22 @@ fn send(state: &UdpSocketState, io: SockRef<'_>, transmit: &Transmit<'_>) -> io:
     send_single(state, io, transmit)
 }
 
+// Older Apple kernels can widen an explicitly bound UDP socket when sending
+// IPv4 IP_PKTINFO (CVE-2025-43359). The explicit bind already selects the source.
+#[cfg(apple)]
+pub(crate) fn encode_apple_ipv4_src_ip(
+    io: &SockRef<'_>,
+    transmit: &Transmit<'_>,
+) -> io::Result<bool> {
+    if !matches!(transmit.src_ip, Some(IpAddr::V4(_))) {
+        return Ok(false);
+    }
+    Ok(io
+        .local_addr()?
+        .as_socket()
+        .is_some_and(|addr| addr.ip().is_unspecified()))
+}
+
 #[cfg(any(target_os = "openbsd", target_os = "netbsd", apple))]
 #[cfg_attr(apple_fast, allow(dead_code))] // Unused when apple_fast is enabled
 pub(crate) fn send_single(
@@ -540,13 +556,17 @@ pub(crate) fn send_single(
     let mut iov: libc::iovec = unsafe { mem::zeroed() };
     let mut ctrl = cmsg::Aligned([0u8; cmsg::LEN]);
     let addr = socket2::SockAddr::from(transmit.destination);
+    #[cfg(apple)]
+    let encode_src_ip = encode_apple_ipv4_src_ip(&io, transmit)?;
+    #[cfg(not(apple))]
+    let encode_src_ip = true;
     prepare_msg(
         transmit,
         &addr,
         &mut hdr,
         &mut iov,
         &mut ctrl,
-        cfg!(apple) || cfg!(target_os = "openbsd") || cfg!(target_os = "netbsd"),
+        encode_src_ip,
         state.sendmsg_einval(),
     );
     #[cfg(apple)]
@@ -634,7 +654,7 @@ fn prepare_msg(
     hdr: &mut libc::msghdr,
     iov: &mut libc::iovec,
     ctrl: &mut cmsg::Aligned<[u8; cmsg::LEN]>,
-    #[allow(unused_variables)] // only used on BSD & Solaris
+    #[allow(unused_variables)] // only used on Apple, BSD & Solaris
     encode_src_ip: bool,
     sendmsg_einval: bool,
 ) {
@@ -684,7 +704,7 @@ fn prepare_msg(
         match ip {
             IpAddr::V4(v4) => {
                 #[cfg(any(target_os = "linux", target_os = "android", apple))]
-                {
+                if !cfg!(apple) || encode_src_ip {
                     let pktinfo = libc::in_pktinfo {
                         ipi_ifindex: 0,
                         ipi_spec_dst: libc::in_addr {
