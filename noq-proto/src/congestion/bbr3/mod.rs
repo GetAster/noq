@@ -7343,7 +7343,7 @@ mod test {
         const MSS: u64 = 1200;
         let fwd_ns = rtt_ns / 2;
         let ret_ns = rtt_ns - fwd_ns;
-        let btl_service_ns = (MSS as f64 / link_bw * 1e9).round() as u64;
+        let btl_service_ns = crate::math::round(MSS as f64 / link_bw * 1e9) as u64;
 
         let config = Bbr3Config {
             probe_rng_seed: Some([probe_seed; 16]),
@@ -7426,7 +7426,7 @@ mod test {
                         ack_ns: finish.div_ceil(ack_batch_ns) * ack_batch_ns + ret_ns,
                     });
                     let pacing = bbr.pacing_rate.max(1.0);
-                    next_send_ns = send_ns + (MSS as f64 / pacing * 1e9).round() as u64;
+                    next_send_ns = send_ns + crate::math::round(MSS as f64 / pacing * 1e9) as u64;
                     pn += 1;
                     queued -= 1;
                 } else {
@@ -7455,7 +7455,7 @@ mod test {
             }
             if frame >= measure_from && bbr.cwnd > run.peak_cwnd {
                 run.peak_cwnd = bbr.cwnd;
-                run.bdp_at_peak = (bbr.max_bw * bbr.min_rtt.as_secs_f64()).round() as u64;
+                run.bdp_at_peak = crate::math::round(bbr.max_bw * bbr.min_rtt.as_secs_f64()) as u64;
             }
         }
         run
