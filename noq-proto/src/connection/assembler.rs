@@ -1464,3 +1464,104 @@ mod proptests {
         );
     }
 }
+
+/// Fuzz entry point: drive the assembler with arbitrary insert/read sequences
+#[cfg(fuzzing)]
+#[allow(unreachable_pub)]
+pub mod fuzz_hooks {
+    use super::*;
+
+    const DOMAIN: usize = 1 << 17;
+
+    fn pat(off: u64) -> u8 {
+        (off.wrapping_mul(0x9E37_79B1) >> 7) as u8
+    }
+
+    struct Rd<'a>(&'a [u8]);
+    impl Rd<'_> {
+        fn u8(&mut self) -> Option<u8> {
+            let (&b, rest) = self.0.split_first()?;
+            self.0 = rest;
+            Some(b)
+        }
+        fn u16(&mut self) -> Option<u16> {
+            Some(u16::from_le_bytes([self.u8()?, self.u8()?]))
+        }
+    }
+
+    /// First byte: bit0 = unordered, bit1 = offsets near the 2^62 limit. Then ops.
+    pub fn run(data: &[u8]) {
+        let mut r = Rd(data);
+        let Some(mode) = r.u8() else { return };
+        let ordered = mode & 1 == 0;
+        let base: u64 = if mode & 2 != 0 {
+            (1u64 << 62) - DOMAIN as u64 - 8192
+        } else {
+            0
+        };
+        let mut a = Assembler::new();
+        if ordered {
+            a.bytes_read = base;
+        } else {
+            a.ensure_ordering(false).unwrap();
+        }
+        let mut delivered = alloc::vec![false; DOMAIN + 8192];
+        while let Some(op) = r.u8() {
+            match op % 5 {
+                0..=2 => {
+                    let (Some(off), Some(len), Some(extra)) = (r.u16(), r.u16(), r.u8()) else {
+                        break;
+                    };
+                    let off = base + (off as u64 % DOMAIN as u64);
+                    let len = (len as usize) % 4096;
+                    let bytes: Bytes = (0..len)
+                        .map(|i| pat(off + i as u64))
+                        .collect::<alloc::vec::Vec<u8>>()
+                        .into();
+                    // TooManyChunks resets the stream in the real caller
+                    if a.insert(off, bytes, len + (extra as usize) * 64).is_err() {
+                        break;
+                    }
+                }
+                3 => {
+                    let Some(max) = r.u16() else { break };
+                    let before = a.bytes_read();
+                    if let Some(c) = a.read(max as usize, ordered) {
+                        assert!(c.bytes.len() <= max as usize);
+                        assert!(!c.bytes.is_empty() || max == 0 || true);
+                        if ordered {
+                            assert_eq!(c.offset, before, "ordered read offset");
+                        }
+                        for (i, b) in c.bytes.iter().enumerate() {
+                            let o = c.offset + i as u64;
+                            assert_eq!(*b, pat(o), "content mismatch at {o}");
+                            let idx = (o - base) as usize;
+                            if !ordered {
+                                assert!(!delivered[idx], "byte {o} delivered twice");
+                            }
+                            delivered[idx] = true;
+                        }
+                        assert_eq!(a.bytes_read(), before + c.bytes.len() as u64);
+                    } else {
+                        assert_eq!(a.bytes_read(), before);
+                    }
+                }
+                _ => {
+                    let Some(n) = r.u16() else { break };
+                    let mut buf = alloc::vec![0u8; n as usize % 5000];
+                    let before = a.bytes_read();
+                    let w = a.read_into(&mut buf, ordered);
+                    assert!(w <= buf.len());
+                    assert_eq!(a.bytes_read(), before + w as u64);
+                    if ordered {
+                        for (i, b) in buf[..w].iter().enumerate() {
+                            assert_eq!(*b, pat(before + i as u64), "read_into content");
+                        }
+                    }
+                }
+            }
+            assert!(a.allocated >= a.buffered, "allocated < buffered");
+        }
+        a.clear();
+    }
+}

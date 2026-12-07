@@ -178,7 +178,9 @@ pub mod bench_exports {
 #[cfg(fuzzing)]
 pub mod fuzzing {
     pub use crate::connection::{Retransmits, State as ConnectionState, StreamsState};
+    pub use crate::connection::fuzz_hooks;
     pub use crate::frame::ResetStream;
+    pub use crate::frame::fuzz_hooks::frames;
     pub use crate::packet::PartialDecode;
     pub use crate::transport_parameters::TransportParameters;
     pub use bytes::{BufMut, BytesMut};

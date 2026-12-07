@@ -412,3 +412,61 @@ pub enum SendDatagramError {
     #[error("datagram send blocked")]
     Blocked(Bytes),
 }
+
+/// Fuzz entry point: DATAGRAM receive-side buffering
+#[cfg(fuzzing)]
+#[allow(unreachable_pub)]
+pub mod fuzz_hooks {
+    use super::*;
+
+    /// First 2 bytes: window (0xFFFF = None). Then ops: 0 = receive(len), 1 = recv, 2 = recv_many(n)
+    pub fn run(data: &[u8]) {
+        let Some((w, mut rest)) = data.split_first_chunk::<2>() else {
+            return;
+        };
+        let w = u16::from_le_bytes(*w);
+        let window = (w != 0xFFFF).then_some(w as usize * 4);
+        let mut st = DatagramState::default();
+        while let Some((&op, r)) = rest.split_first() {
+            rest = r;
+            match op % 3 {
+                0 => {
+                    let Some((l, r)) = rest.split_first_chunk::<2>() else {
+                        return;
+                    };
+                    rest = r;
+                    let len = u16::from_le_bytes(*l) as usize;
+                    let d = Datagram {
+                        data: Bytes::from(alloc::vec![0xAB; len]),
+                    };
+                    match st.received(d, &window) {
+                        Ok(_) => {
+                            let w = window.expect("accepted without window");
+                            assert!(st.incoming.memory_used() <= w, "buffer over window");
+                        }
+                        Err(_) => assert!(
+                            window.is_none() || len + size_of::<Datagram>() > window.unwrap()
+                        ),
+                    }
+                }
+                1 => {
+                    let before = st.incoming.len();
+                    let got = st.recv();
+                    assert_eq!(got.is_some(), before > 0);
+                }
+                _ => {
+                    let Some((&n, r)) = rest.split_first() else {
+                        return;
+                    };
+                    rest = r;
+                    let mut out = alloc::vec![Bytes::new(); n as usize % 8];
+                    let before = st.incoming.len();
+                    let k = st.recv_many(&mut out);
+                    assert_eq!(k, before.min(out.len()));
+                }
+            }
+            let sum: usize = st.incoming.queue.iter().map(|d| d.data.len()).sum();
+            assert_eq!(sum, st.incoming.payload_bytes);
+        }
+    }
+}

@@ -60,6 +60,13 @@ mod ack_frequency;
 use ack_frequency::AckFrequencyState;
 
 mod assembler;
+#[cfg(fuzzing)]
+/// Fuzz hooks into private connection internals
+#[allow(unreachable_pub)]
+pub mod fuzz_hooks {
+    pub use super::assembler::fuzz_hooks::run as assembler;
+    pub use super::datagrams::fuzz_hooks::run as datagrams;
+}
 pub use assembler::Chunk;
 
 mod cid_state;

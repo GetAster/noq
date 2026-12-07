@@ -2867,3 +2867,47 @@ mod test {
         }
     }
 }
+
+/// Fuzz entry point: iterate every frame in a payload and check ACK range invariants.
+#[cfg(fuzzing)]
+#[allow(unreachable_pub)]
+pub mod fuzz_hooks {
+    use super::{Frame, Iter};
+    use bytes::Bytes;
+
+    fn check_ranges(largest: u64, ranges: &crate::range_set::ArrayRangeSet) {
+        let mut prev_end: Option<u64> = None;
+        let mut n = 0usize;
+        for r in ranges.iter() {
+            assert!(r.start < r.end, "empty range");
+            if let Some(p) = prev_end {
+                assert!(r.start > p, "ranges overlap or touch");
+            }
+            prev_end = Some(r.end);
+            n += 1;
+        }
+        assert!(n > 0, "ACK decoded with no ranges");
+        assert_eq!(ranges.max(), Some(largest));
+        assert_eq!(ranges.range_count(), n);
+    }
+
+    /// Returns the number of frames decoded
+    pub fn frames(payload: &[u8]) -> usize {
+        let Ok(iter) = Iter::new(Bytes::copy_from_slice(payload)) else {
+            return 0;
+        };
+        let mut n = 0;
+        for f in iter {
+            n += 1;
+            let Ok(f) = f else { break };
+            // Exercise Display/Debug as the tracing paths do
+            let _ = alloc::format!("{f} {f:?}");
+            match f {
+                Frame::Ack(a) => check_ranges(a.largest, &a.ranges),
+                Frame::PathAck(a) => check_ranges(a.largest, &a.ranges),
+                _ => {}
+            }
+        }
+        n
+    }
+}
