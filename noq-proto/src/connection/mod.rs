@@ -95,7 +95,9 @@ pub use spaces::Retransmits;
 #[cfg(not(fuzzing))]
 use spaces::Retransmits;
 pub(crate) use spaces::SpaceKind;
-use spaces::{OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits};
+use spaces::{
+    OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits,
+};
 
 mod stats;
 pub use stats::{ConnectionStats, FrameStats, PathStats, UdpStats};
@@ -4615,10 +4617,19 @@ impl Connection {
             // - discard packets coming from an un-validated remote OR
             // - ensure we do not send more than 3 times the received data
             //
-            // Doing the 2nd would mean we would be able to send CONNECTION_CLOSE to a peer
-            // who was (involuntary) migrated just at the time we initiated immediate
-            // close. It is a lot more work though. So while we would like to do this for
-            // now we only do 1.
+            // After the handshake we do the 1st: a remote that is not the validated path
+            // gets no CONNECTION_CLOSE. Doing the 2nd there would let us reach a peer who
+            // was (involuntarily) migrated just as we closed, but it is a lot more work.
+            //
+            // During the handshake, while the Initial keys exist, we do the 2nd on the
+            // path the handshake runs on: a peer cannot migrate before the handshake
+            // completes, the server's path is never validated yet, and every server
+            // transmit already stops at the anti-amplification limit. Without this a
+            // handshake rejected after a ClientHello spanning several Initials (a
+            // post-quantum key share) is announced once: if that close is lost, the
+            // client's retransmissions go unanswered until this connection drains,
+            // while a ClientHello in one Initial is rejected again by the endpoint on
+            // every retransmission.
             //
             // Another shortcoming of the current implementation is that when we have a
             // previous PathData which is validated and the remote matches that path, we
@@ -4626,14 +4637,11 @@ impl Connection {
             // schedule such a packet. We should also fix this some day. This makes us
             // vulnerable to an attacker faking a migration at the right time and then we'd
             // be unable to send the CONNECTION_CLOSE to the real remote.
-            if self
-                .paths
-                .get(&path_id)
-                .map(|p| {
-                    p.data.validated && p.data.network_path.is_probably_same_path(&network_path)
-                })
-                .unwrap_or(false)
-            {
+            let handshaking = self.crypto_state.has_keys(EncryptionLevel::Initial);
+            if self.paths.get(&path_id).is_some_and(|p| {
+                (p.data.validated || handshaking)
+                    && p.data.network_path.is_probably_same_path(&network_path)
+            }) {
                 self.connection_close_pending = true;
             }
         }

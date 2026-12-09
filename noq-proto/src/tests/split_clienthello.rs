@@ -149,13 +149,9 @@ fn a_single_initial_rejection_survives_a_lost_close() {
 }
 
 /// The split rejection must survive the same loss: the client retransmits its
-/// Initials and the closed server connection has to answer them. Today the
-/// closed connection resends its close only to a validated path, so the
-/// retransmissions at the first two PTOs go unanswered until the connection
-/// drains and the endpoint rejects the dial afresh (about 7 s, against 1 s for
-/// a ClientHello in one Initial).
+/// Initials and the closed server connection, whose path is not validated,
+/// answers them within the anti-amplification limit.
 #[test]
-#[ignore = "known gap: a closed connection ignores Initial retransmissions on an unvalidated path"]
 fn a_split_clienthello_rejection_survives_a_lost_close() {
     let _guard = subscribe();
     let mut pair = Pair::new(Arc::new(EndpointConfig::default()), alpn_server());
