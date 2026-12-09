@@ -60,6 +60,8 @@ mod multipath;
 mod proptests;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod random_interaction;
+#[cfg(feature = "aws-lc-rs")]
+mod split_clienthello;
 mod stateless_reset;
 mod token;
 
