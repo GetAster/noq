@@ -1854,7 +1854,7 @@ dependencies = [
 
 [[package]]
 name = "noq"
-version = "1.6.1001"
+version = "1.6.1002"
 dependencies = [
  "anyhow",
  "async-executor",
@@ -1896,7 +1896,7 @@ dependencies = [
 
 [[package]]
 name = "noq-proto"
-version = "1.6.1001"
+version = "1.6.1002"
 dependencies = [
  "aes-gcm",
  "arbitrary",
@@ -1935,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "noq-udp"
-version = "1.6.1001"
+version = "1.6.1002"
 dependencies = [
  "cfg_aliases",
  "criterion",
