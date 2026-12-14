@@ -14,7 +14,7 @@ This repository is Aster's fork of [n0-computer/noq](https://github.com/n0-compu
 
 Historical and current tag schemes in this repository:
 
-- `aster-noq-v<version>`, for example `aster-noq-v1.0.0-rc.0`, `aster-noq-v1.0.1`, `aster-noq-v1.3.2`, `aster-noq-v1.4.0`, `aster-noq-v1.4.1`, `aster-noq-v1.4.2`, `aster-noq-v1.4.1001` to `aster-noq-v1.4.1004`, `aster-noq-v1.5.1001` to `aster-noq-v1.5.1003`, `aster-noq-v1.6.1001`, `aster-noq-v1.6.1002`, `aster-noq-v1.7.1001`.
+- `aster-noq-v<version>`, for example `aster-noq-v1.0.0-rc.0`, `aster-noq-v1.0.1`, `aster-noq-v1.3.2`, `aster-noq-v1.4.0`, `aster-noq-v1.4.1`, `aster-noq-v1.4.2`, `aster-noq-v1.4.1001` to `aster-noq-v1.4.1004`, `aster-noq-v1.5.1001` to `aster-noq-v1.5.1003`, `aster-noq-v1.6.1001`, `aster-noq-v1.6.1002`, `aster-noq-v1.7.1001`, `aster-noq-v1.7.1002`.
 - `aster-noq-v<version>-p<n>`, a later commit at the same crate version: `aster-noq-v1.0.0-p1` (the hand-rolled Windows UDP fix, since upstreamed; historical: under the current model a code change takes a new version, and `-p<n>` is for re-pins only).
 
 ## Current release
@@ -23,9 +23,9 @@ Historical and current tag schemes in this repository:
 |---|---|
 | Upstream base | `noq-v1.7.0` (`192aa482b8f4cdbf39f97b757cebb6b4a787f023`) |
 | Integration branch | `upgrade/noq-v1.7.0` |
-| Tag | `aster-noq-v1.7.1001` (previous pin `aster-noq-v1.6.1002`) |
-| Pinned commit | `048b53eef1725ed7d415db8a77870fed94eeea01` |
-| Crate version | 1.7.1001 |
+| Tag | `aster-noq-v1.7.1002` (previous pin `aster-noq-v1.7.1001`) |
+| Pinned commit | `7f499557a8e2f5f44e306e888bb2b850c1e023d5` |
+| Crate version | 1.7.1002 |
 | Crates | `noq`, `noq-udp`, `noq-proto` (all three published to the Aster registry) |
 | Source repository | `https://forge.emrul.dev/Aster/noq.git` |
 
@@ -43,16 +43,16 @@ Bootstrap pin block for source-tree builds (consumers install a versioned Aster 
 
 ```toml
 [patch.crates-io]
-noq       = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "048b53eef1725ed7d415db8a77870fed94eeea01" }
-noq-udp   = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "048b53eef1725ed7d415db8a77870fed94eeea01" }
-noq-proto = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "048b53eef1725ed7d415db8a77870fed94eeea01" }
+noq       = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "7f499557a8e2f5f44e306e888bb2b850c1e023d5" }
+noq-udp   = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "7f499557a8e2f5f44e306e888bb2b850c1e023d5" }
+noq-proto = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "7f499557a8e2f5f44e306e888bb2b850c1e023d5" }
 ```
 
-The Aster iroh fork pins noq in its own `[patch.crates-io]` (see the iroh fork's ledger, row 3), and the iroh-blobs, iroh-docs, iroh-gossip and iroh-util forks pin it in theirs. Those blocks name 1.7.1001's commit (`048b53ee`): iroh 1.7.1001 and the re-pinned iroh-util, iroh-gossip, iroh-blobs and iroh-docs (2026-12-14). Salvo 1.3.1001 pins the same commit for its `quinn` alias and vendored h3-quinn.
+The Aster iroh fork pins noq in its own `[patch.crates-io]` (see the iroh fork's ledger, row 3), and the iroh-blobs, iroh-docs, iroh-gossip and iroh-util forks pin it in theirs. Those blocks name 1.7.1002's commit (`7f499557`): iroh 1.7.1001-p1 and the re-pinned iroh-util, iroh-gossip, iroh-blobs and iroh-docs (2026-12-14). Salvo 1.3.1002 pins the same commit for its `quinn` alias and vendored h3-quinn.
 
 ### `upgrade/noq-v1.7.0` stack
 
-Every patch of the 1.6 line except rows 33 and 34, which upstream absorbed (see "Upstreamed or dropped"). Two port conflicts were resolved on intent: `bbr3-default`'s test harness keeps upstream's `mtu_discovery_config: None` beside `cubic_transport_config()`, and `adaptive-loss-thresholds` keeps upstream's `emit_packet_lost(path_id, …)` qlog call. `pacer-zero-delay`'s test passes upstream's new `rtt_sampled` argument, and `bbr3-default` pins `pad_to_mtu` to CUBIC like the other tests that assume an unpaced burst (under BBRv3 and upstream's #922 the second datagram is paced by about 30 µs).
+Every patch of the 1.6 line except rows 33 and 34, which upstream absorbed (see "Upstreamed or dropped"), plus `retry-tag-backend`. Two port conflicts were resolved on intent: `bbr3-default`'s test harness keeps upstream's `mtu_discovery_config: None` beside `cubic_transport_config()`, and `adaptive-loss-thresholds` keeps upstream's `emit_packet_lost(path_id, …)` qlog call. `pacer-zero-delay`'s test passes upstream's new `rtt_sampled` argument, and `bbr3-default` pins `pad_to_mtu` to CUBIC like the other tests that assume an unpaced burst (under BBRv3 and upstream's #922 the second datagram is paced by about 30 µs).
 
 | Commit | Subject |
 |---|---|
@@ -85,6 +85,8 @@ Every patch of the 1.6 line except rows 33 and 34, which upstream absorbed (see 
 | `ecb5e8347` | test(proto): use the shared rounding helper in the BBR harness |
 | `54a3fe58f` | chore: run cargo fmt over the patch code after the 1.7.0 port |
 | `048b53eef` | chore: release noq 1.7.1001 |
+| `273667c24` | fix(proto): compute the Retry integrity tag with the linked crypto backend |
+| `7f499557a` | chore: release noq 1.7.1002 |
 
 ### `upgrade/noq-v1.6.0` stack (previous line)
 
@@ -221,6 +223,7 @@ Row numbers are stable patch ids shared across Aster's iroh-family forks (iroh, 
 | `handshake-local-address` | `fix/handshake-local-address` (based on `noq-v1.4.0`) | During the handshake, a packet from the same remote that arrives on another of our local IPs is accepted and the path takes that local IP. Before, it was dropped twice: `early_discard_packet` ("incorrect interface") and the handshake path check ("unexpected remote"). Test: `tests::server_local_address_moves_during_handshake` (fails without the fix). File: `noq-proto`. | On macOS a VPN that takes the routes (0.0.0.0/1 and 128.0.0.0/1) over Wi-Fi makes the kernel send from the tunnel address whatever source noq pins, so incoming handshakes timed out. Pairs with iroh fork row `route-match-ignores-local`. | `f651040c2` / `43f83f96e` on `upgrade/noq-v1.4.0`, released as 1.4.1002 at `4e193fb2d`; on `upgrade/noq-v1.5.0`: `7b3c33824` | carried (1.4.1002, `aster-noq-v1.4.1002` once tagged); carried onto `upgrade/noq-v1.5.0` (1.5.1001, `aster-noq-v1.5.1001`) | Low conflict risk: handshake and endpoint packet-routing code only. Validation: `cargo test -p noq-proto -p noq -p noq-udp`: noq-proto 481 passed, noq 39 passed (3 ignored), noq-udp 9 passed (1 ignored), 0 failed. |
 | `bbr3-ack-aggregation-bound` | `fix/bbr3-ack-aggregation-idle` (based on `noq-v1.4.0`) | BBRv3 resets `extra_acked_delivered` when it restarts from idle, and caps `extra_acked` at 100 ms of data at `max_bw`, both as Linux BBR does (`ack_epoch_acked` zeroed on `CA_EVENT_TX_START`; `bbr_extra_acked_max_us`). Tests: an app-limited stream stays within 10 BDP, and a flow acked every 300 ms keeps `extra_acked` at or under 100 ms of `max_bw`; each fails without its change. File: `noq-proto/src/congestion/bbr3/mod.rs`. | An app-limited sender that drains between bursts (video on a fast LAN) restarts from idle on almost every burst. The aggregation count carried across epochs, `extra_acked` sat at cwnd, and cwnd grew by every acked byte (639 MB in a real LAN run), so the flow took about 12 s to back off from a capacity drop. portal_desktop rig, LAN then a cut to 1 Mbit/s, 100 ms each way, 1 % loss: packets lost over the run 7,060 on 1.4.1002 against 180, sending within 1.5 times the pipe from the first second after the cut; LAN behaviour unchanged. | `1e0ddf3ba` / `f040da9f2` on `upgrade/noq-v1.4.0`, released as 1.4.1003 at `292f5c1ef`; on `upgrade/noq-v1.5.0`: `4a1c73d5e` | carried (1.4.1003, `aster-noq-v1.4.1003`); carried onto `upgrade/noq-v1.5.0` (1.5.1001, `aster-noq-v1.5.1001`) | Low conflict risk, one file. Validation: `cargo test -p noq-proto -p noq -p noq-udp`: noq-proto 483 passed, noq 39 passed (3 ignored), noq-udp 9 passed (1 ignored), 0 failed. Still open and separate: under steady random loss on a window of about 20 packets, one loss per round exceeds `LOSS_THRESH` (2 %) and keeps cutting `inflight_longterm`. Drop when an upstream release bounds ack aggregation equivalently. On Noq 1.6.1001, `95ef0cef3` uses the upstream shared rounding helper in the test. Topic `fix/bbr3-test-math-helper-v1.6.0` is based on the assembled stack because it changes that earlier Aster test. |
 | `bbr3-loss-threshold` | `feat/bbr3-loss-threshold` (based on `noq-v1.4.0`) | Adds `Bbr3Config::loss_threshold(f64)`, which sets BBR.LossThresh per controller factory; the default stays 2 %, as BBRv3 specifies, and values outside (0, 1) panic. `is_inflight_too_high` and `inflight_at_loss` read the configured value. Tests: 3 % loss over a round trips the default but not a configured 5 %; an out-of-range value panics. File: `noq-proto/src/congestion/bbr3/mod.rs`. | Under sustained random loss near 2 %, about a third of rate samples exceed the threshold, so bandwidth probes end almost at once and the long-term bound never climbs. portal_desktop runs real-time media over the Salvo fork on a radio-link test cell with 2 % loss; its host builds its own `Bbr3Config` and will read the threshold from a runtime flag, default 2 %. Deterministic sim (local branch `investigate/bbr3-loss-2pct`, `10d5afc69`; 5 Mbit/s, 100 ms RTT, 2 % Bernoulli loss): 3.59 Mbit/s at 2 % against 4.26 at 5 %; a 0.25 BDP drop-tail queue with no random loss still reaches link rate with 0.18-0.35 % loss. | `d8f995208` / `94bf20c1c` on `upgrade/noq-v1.4.0`, released as 1.4.1004 at `975b8c8c9`; on `upgrade/noq-v1.5.0`: `7e95ad430` | carried (1.4.1004, `aster-noq-v1.4.1004`); carried onto `upgrade/noq-v1.5.0` (1.5.1001, `aster-noq-v1.5.1001`) | Low conflict risk, one file; on the upgrade branch only the test-module tail conflicted with later tests. Validation: `cargo test -p noq-proto -p noq -p noq-udp`: noq-proto 485 passed, noq 39 passed (3 ignored), noq-udp 9 passed (1 ignored), 0 failed; clippy `-D warnings` clean on noq-proto. Drop when an upstream release makes BBR.LossThresh configurable. |
+| `retry-tag-backend` | `fix/retry-tag-provider` (based on `noq-v1.7.0`; topic commit `5d19abb85`) | The RFC 9001 §5.8 Retry integrity tag is computed with the crate's linked crypto backend (`ring` or `aws-lc-rs`, chosen the way `ring_like` chooses) instead of RustCrypto `aes-gcm`. rustls exposes no way to build a 16-byte packet key from raw bytes, so the rustls provider object itself cannot be used for the fixed Retry key. `aes-gcm` becomes an opt-in feature for rustls builds with neither backend; a rustls build with none of the three is a compile error naming them. Files: `noq-proto/Cargo.toml`, `noq-proto/src/crypto.rs`, `noq-proto/src/crypto/rustls.rs`. | Removes a second, non-provider AES-GCM implementation from every Aster build (FIPS inventory): Aster's lock drops `aes-gcm` 0.11, `aes`, `ctr`, `ghash` and `polyval`. | `5d19abb85` / `273667c24` on `upgrade/noq-v1.7.0` | carried (1.7.1002, `aster-noq-v1.7.1002`) | Low conflict risk: one function family in `crypto/rustls.rs` and the feature lines. Validation: noq-proto 475 passed on both `rustls,aws-lc-rs` and `rustls,ring`; the RFC 9001 Appendix A.4 test fails when the sealed associated data is changed (`stateless_retry` and `retry_token_expired` fail too) and when verify accepts any tag; workspace suite at `7f499557a`: 584 passed, 0 failed; library Clippy clean for rustls with `aes-gcm`. `--all-targets` Clippy fails for a rustls build without a backend, which is already so at `noq-v1.7.0` (the tests need a backend). Drop when an upstream release computes the Retry tag without a second AES-GCM implementation. |
 
 Bookkeeping and documentation commits (not needed at runtime):
 
@@ -339,7 +342,11 @@ Before the current branch model, fork `main` mirrored upstream `main` and was re
 
 ## History
 
-### 1.7.1001 (2026-12-14), current tag
+### 1.7.1002 (2026-12-14), current tag
+
+`7f499557a` on `upgrade/noq-v1.7.0`: 1.7.1001 plus `retry-tag-backend` (`273667c24`) and the release commit. noq-proto 475 passed on both `rustls,aws-lc-rs` and `rustls,ring`; workspace suite 584 passed, 0 failed. The Retry integrity tag no longer needs RustCrypto `aes-gcm`, so Aster's lock drops it and four helper crates. Released with an iroh re-pin (1.7.1001-p1), the satellite re-pins and Salvo 1.3.1002.
+
+### 1.7.1001 (2026-12-14)
 
 `048b53eef` on `upgrade/noq-v1.7.0`: upstream noq-v1.7.0 plus every 1.6 patch except rows 33 and 34 (absorbed by #943), a fmt commit over the patch files, and the release commit. noq-proto 525, noq and noq-udp green: 584 passed, 0 failed; workspace Clippy clean on macOS 15.5. The scoped fmt check reports only `noq-proto/src/config/transport.rs`, which is unformatted at the upstream tag. Released with iroh 1.7.1001 and Salvo 1.3.1001.
 
