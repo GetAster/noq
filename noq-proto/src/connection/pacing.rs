@@ -463,7 +463,10 @@ mod tests {
         let now = Instant::now();
         let metrics = paced_metrics(window, RATE, 2 * u64::from(mtu));
         let mut pacer = Pacer::new(rtt, window, mtu, None, now);
-        assert_eq!(pacer.delay(rtt, true, u64::from(mtu), mtu, now, &metrics), None);
+        assert_eq!(
+            pacer.delay(rtt, true, u64::from(mtu), mtu, now, &metrics),
+            None
+        );
 
         pacer.tokens = u64::from(mtu) - 1;
         let resume_after = pacer
