@@ -34,7 +34,10 @@ bloom = ["dep:fastbloom"]
 # the `ring` crypto provider, with ML-KEM implemented in pure Rust.
 ring-ml-kem = ["dep:ml-kem", "dep:zeroize", "rustls", "ring"]
 # Enables rustls as the TLS implementation backend
-rustls = ["dep:rustls", "dep:aes-gcm"]
+rustls = ["dep:rustls"]
+# The RustCrypto AES-GCM for the Retry integrity tag, needed only by a `rustls`
+# build that enables neither `aws-lc-rs` nor `ring` (a custom provider).
+aes-gcm = ["dep:aes-gcm"]
 # Provides `ClientConfig::with_platform_verifier()` convenience method
 platform-verifier = ["dep:rustls-platform-verifier"]
 # Configure `tracing` to log events via `log` if no `tracing` subscriber exists.
