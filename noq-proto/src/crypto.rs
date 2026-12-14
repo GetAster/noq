@@ -23,6 +23,13 @@ use crate::{
 /// Prefers ring, if both are enabled.
 #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
 pub(crate) mod ring_like;
+#[cfg(all(
+    feature = "rustls",
+    not(any(feature = "aws-lc-rs", feature = "ring", feature = "aes-gcm"))
+))]
+compile_error!(
+    "the `rustls` feature needs `aws-lc-rs`, `ring` or `aes-gcm` for the Retry integrity tag"
+);
 /// TLS interface based on rustls
 #[cfg(feature = "rustls")]
 pub mod rustls;

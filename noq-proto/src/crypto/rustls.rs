@@ -8,7 +8,6 @@ use alloc::{
 use core::{any::Any, str};
 use std::io;
 
-use aes_gcm::{Aes128Gcm, KeyInit, aead::AeadInOut};
 use bytes::BytesMut;
 pub use rustls::Error;
 use rustls::{
@@ -199,10 +198,7 @@ impl crypto::Session for TlsSession {
             return false; // But length is actually already checked above.
         };
 
-        // This implements https://www.rfc-editor.org/rfc/rfc9001#name-retry-packet-integrity
-        Aes128Gcm::new(key.into())
-            .decrypt_inout_detached(nonce.into(), aad, [].as_mut().into(), tag.into())
-            .is_ok()
+        retry_integrity::verify(key, nonce, aad, tag)
     }
 
     fn export_keying_material(
@@ -231,6 +227,78 @@ const RETRY_INTEGRITY_KEY_V1: [u8; 16] = [
 const RETRY_INTEGRITY_NONCE_V1: [u8; 12] = [
     0x46, 0x15, 0x99, 0xd3, 0x5d, 0x63, 0x2b, 0xf2, 0x23, 0x98, 0x25, 0xbb,
 ];
+
+/// The Retry integrity tag (<https://www.rfc-editor.org/rfc/rfc9001#name-retry-packet-integrity>):
+/// AES-128-GCM over the Retry pseudo-packet as associated data, with no
+/// plaintext, under a key and nonce the version publishes.
+///
+/// rustls exposes no way to build a 16-byte packet key from raw bytes, so the
+/// tag comes from the crypto backend this crate links (ring or aws-lc-rs),
+/// the one that backs the rustls provider too. The RustCrypto `aes-gcm`
+/// fallback is only for rustls builds that link neither.
+mod retry_integrity {
+    // The same backend choice as `ring_like`.
+    #[cfg(all(feature = "aws-lc-rs", not(feature = "ring")))]
+    use aws_lc_rs::aead;
+    #[cfg(feature = "ring")]
+    use ring::aead;
+
+    #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+    fn key(key: &[u8; 16]) -> aead::LessSafeKey {
+        aead::LessSafeKey::new(
+            aead::UnboundKey::new(&aead::AES_128_GCM, key).expect("an AES-128 key is 16 bytes"),
+        )
+    }
+
+    #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+    pub(super) fn seal(key_bytes: &[u8; 16], nonce: &[u8; 12], aad: &[u8]) -> [u8; 16] {
+        let tag = key(key_bytes)
+            .seal_in_place_separate_tag(
+                aead::Nonce::assume_unique_for_key(*nonce),
+                aead::Aad::from(aad),
+                &mut [],
+            )
+            .expect("sealing an empty plaintext cannot fail");
+        tag.as_ref()
+            .try_into()
+            .expect("an AES-128-GCM tag is 16 bytes")
+    }
+
+    #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+    pub(super) fn verify(
+        key_bytes: &[u8; 16],
+        nonce: &[u8; 12],
+        aad: &[u8],
+        tag: &[u8; 16],
+    ) -> bool {
+        // Opening an empty ciphertext checks the tag in constant time.
+        let mut tag = *tag;
+        key(key_bytes)
+            .open_in_place(
+                aead::Nonce::assume_unique_for_key(*nonce),
+                aead::Aad::from(aad),
+                &mut tag,
+            )
+            .is_ok()
+    }
+
+    #[cfg(not(any(feature = "aws-lc-rs", feature = "ring")))]
+    pub(super) fn seal(key: &[u8; 16], nonce: &[u8; 12], aad: &[u8]) -> [u8; 16] {
+        use aes_gcm::{Aes128Gcm, KeyInit, aead::AeadInOut};
+        Aes128Gcm::new(key.into())
+            .encrypt_inout_detached(nonce.into(), aad, [].as_mut().into())
+            .expect("sealing an empty plaintext cannot fail")
+            .into()
+    }
+
+    #[cfg(not(any(feature = "aws-lc-rs", feature = "ring")))]
+    pub(super) fn verify(key: &[u8; 16], nonce: &[u8; 12], aad: &[u8], tag: &[u8; 16]) -> bool {
+        use aes_gcm::{Aes128Gcm, KeyInit, aead::AeadInOut};
+        Aes128Gcm::new(key.into())
+            .decrypt_inout_detached(nonce.into(), aad, [].as_mut().into(), tag.into())
+            .is_ok()
+    }
+}
 
 impl HeaderKey for Box<dyn HeaderProtectionKey> {
     fn decrypt(&self, pn_offset: usize, packet: &mut [u8]) {
@@ -585,10 +653,7 @@ impl crypto::ServerConfig for QuicServerConfig {
         pseudo_packet.extend_from_slice(&orig_dst_cid);
         pseudo_packet.extend_from_slice(packet);
 
-        let tag = Aes128Gcm::new(key.into())
-            .encrypt_inout_detached(nonce.into(), &pseudo_packet, [].as_mut().into())
-            .unwrap();
-        tag.into()
+        retry_integrity::seal(key, nonce, &pseudo_packet)
     }
 }
 
