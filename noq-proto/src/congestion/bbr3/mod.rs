@@ -1814,7 +1814,9 @@ impl Bbr3 {
         if largest_packet_num_acked.is_some() {
             if self.app_limited != 0 && self.delivered > self.app_limited {
                 self.app_limited = 0;
-            } else if app_limited {
+            }
+            // This ACK can finish an earlier limited phase while the sender is still starved.
+            if app_limited {
                 self.app_limited = Ord::max(self.delivered + self.inflight, 1);
             }
             self.cleanup_packet_history();
@@ -7561,3 +7563,39 @@ mod test {
         Bbr3Config::default().loss_threshold(1.0);
     }
 }
+
+#[cfg(test)]
+impl Bbr3Config {
+    pub(crate) fn test_seeded(seed: u8) -> Self {
+        Self {
+            probe_rng_seed: Some([seed; 16]),
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(test)]
+impl Bbr3 {
+    pub(crate) fn test_snapshot(&self) -> (bool, alloc::string::String) {
+        let sample = self.rs.map(|sample| {
+            (
+                sample.last_end_seq,
+                sample.is_app_limited,
+                sample.delivery_rate,
+            )
+        });
+        (
+            self.state == BbrState::Startup,
+            alloc::format!(
+                "state={:?} sample(packet, app_limited, bytes/s)={sample:?} pacing={}B/s cwnd={}B max_bw={}B/s",
+                self.state,
+                self.pacing_rate,
+                self.cwnd,
+                self.max_bw,
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod app_limited_tests;
