@@ -44,6 +44,7 @@ use crate::{
     transport_parameters::TransportParameters,
 };
 
+mod bbr3;
 mod util;
 pub(crate) use util::subscribe;
 use util::{
