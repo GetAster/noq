@@ -3079,13 +3079,7 @@ impl Connection {
         }
 
         let largest_ackd = self.spaces[space].for_path(path).largest_acked_packet_pn;
-        let path_data = self.path_data_mut(path);
-        let app_limited = path_data.app_limited;
-        let in_flight = path_data.in_flight.bytes;
-
-        path_data
-            .congestion
-            .on_end_acks(now, in_flight, app_limited, largest_ackd);
+        self.finish_ack_batch(now, path, largest_ackd);
 
         if new_largest_pn.is_some() && ack_eliciting_acked {
             let ack_delay = if space != SpaceId::Data {
@@ -3253,6 +3247,12 @@ impl Connection {
                 );
             }
         }
+    }
+
+    fn finish_ack_batch(&mut self, now: Instant, path: PathId, largest_acked: Option<u64>) {
+        let path = self.path_data_mut(path);
+        path.congestion
+            .on_end_acks(now, path.in_flight.bytes, path.app_limited, largest_acked);
     }
 
     // Not timing-aware, so it's safe to call this for inferred acks, such as arise from
@@ -4755,6 +4755,8 @@ impl Connection {
                 let space = &mut self.spaces[SpaceId::Initial];
                 if let Some(info) = space.for_path(PathId::ZERO).take(0) {
                     self.on_packet_acked(now, PathId::ZERO, 0, info);
+                    // Retry implicitly acknowledges the first Initial outside ACK frame handling.
+                    self.finish_ack_batch(now, PathId::ZERO, Some(0));
                 };
 
                 self.discard_space(now, SpaceKind::Initial); // Make sure we clean up after
