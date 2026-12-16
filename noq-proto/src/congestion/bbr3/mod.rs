@@ -1179,19 +1179,17 @@ impl Bbr3 {
 
     /// equivalent to BBRCheckProbeRTT <https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-05.html#section-5.3.4.3-4>
     fn check_probe_rtt(&mut self, now: Instant) {
-        match self.state {
-            BbrState::ProbeRtt => {
-                self.handle_probe_rtt(now);
-            }
-            _ => {
-                if self.probe_rtt_expired && !self.idle_restart {
-                    self.enter_probe_rtt();
-                    self.save_cwnd();
-                    self.probe_rtt_done_stamp = None;
-                    self.ack_phase = AckPhase::ProbeStopping;
-                    self.start_round();
-                }
-            }
+        if self.state != BbrState::ProbeRtt && self.probe_rtt_expired && !self.idle_restart {
+            self.enter_probe_rtt();
+            self.save_cwnd();
+            self.probe_rtt_done_stamp = None;
+            self.ack_phase = AckPhase::ProbeStopping;
+            self.start_round();
+        }
+        // Also on the ACK that entered PROBE_RTT. The mark applies to packets sent from this
+        // ACK on; the sample this ACK already measured is unaffected.
+        if self.state == BbrState::ProbeRtt {
+            self.handle_probe_rtt(now);
         }
         if let Some(rate_sample) = self.rs
             && rate_sample.delivered > 0
@@ -1202,6 +1200,9 @@ impl Bbr3 {
 
     /// equivalent to BBRHandleProbeRTT <https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-05.html#section-5.3.4.3-4>
     fn handle_probe_rtt(&mut self, now: Instant) {
+        // PROBE_RTT holds cwnd down, so its samples measure that cap rather than the path.
+        // equivalent to MarkConnectionAppLimited
+        self.app_limited = Ord::max(self.delivered + self.inflight, 1);
         if self.probe_rtt_done_stamp.is_none() && self.inflight <= self.probe_rtt_cwnd() {
             self.probe_rtt_done_stamp =
                 Some(now.checked_add(self.probe_rtt_duration).unwrap_or(now));
@@ -7539,3 +7540,5 @@ impl Bbr3 {
 mod ack_sampling_tests;
 #[cfg(test)]
 mod app_limited_tests;
+#[cfg(test)]
+mod idle_recovery_tests;
