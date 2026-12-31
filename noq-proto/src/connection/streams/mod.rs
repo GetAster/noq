@@ -29,6 +29,7 @@ pub use send::{FinishError, WriteError};
 mod state;
 #[allow(unreachable_pub)] // fuzzing only
 pub use state::StreamsState;
+pub(crate) use state::initial_stream_receive_window;
 
 /// Access to streams
 pub struct Streams<'a> {
@@ -159,9 +160,10 @@ impl RecvStream<'_> {
             hash_map::Entry::Occupied(s) => s,
             hash_map::Entry::Vacant(_) => return Err(ClosedStream { _private: () }),
         };
-        let stream = get_or_insert_recv(self.state.stream_receive_window)(entry.get_mut());
+        let stream = get_or_insert_recv(self.state.initial_stream_receive_window)(entry.get_mut());
 
         let (read_credits, stop_sending) = stream.stop()?;
+        let borrowed = stream.take_borrowed();
         if stop_sending.should_transmit() {
             self.pending.stop_sending.push(frame::StopSending {
                 id: self.id,
@@ -176,6 +178,8 @@ impl RecvStream<'_> {
             let recv = entry.remove().expect("must have recv when stopping");
             self.state.stream_recv_freed(self.id, recv);
         }
+
+        self.state.release_grown_window(borrowed);
 
         if self.state.add_read_credits(read_credits).should_transmit() {
             self.pending.max_data = true;

@@ -1,5 +1,5 @@
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
-use core::{convert::TryFrom, mem};
+use core::{convert::TryFrom, mem, time::Duration};
 
 use tracing::{debug, trace};
 
@@ -8,7 +8,7 @@ use super::{
     StreamHalf,
 };
 use crate::{
-    Dir, FxHashMap, MAX_STREAM_COUNT, PathId, Side, StreamId, TransportError, VarInt,
+    Dir, FxHashMap, Instant, MAX_STREAM_COUNT, PathId, Side, StreamId, TransportError, VarInt,
     connection::{PacketBuilder, paths::PathIdKey, stats::FrameStats},
     frame::{self, FrameStruct},
     hash_map,
@@ -125,7 +125,18 @@ pub struct StreamsState {
     /// Note this may be less than `unacked_data` if the user has set a new value.
     pub(super) send_window: u64,
     /// Configured upper bound for how much unacked data the peer can send us per stream
-    pub(super) stream_receive_window: u64,
+    ///
+    /// Streams start at `initial_stream_receive_window` and grow up to this while they are read.
+    stream_receive_window: u64,
+    /// The window every stream starts with, as announced in our transport parameters
+    pub(super) initial_stream_receive_window: u64,
+    /// Sum of what the open streams' windows have grown beyond the initial window
+    ///
+    /// Kept to half of `receive_window`, so that streams which grew and are then no longer read
+    /// leave connection-level credit for the others.
+    grown_windows: u64,
+    /// When stream data last arrived, and the RTT of the path it arrived on
+    last_received: Option<(Instant, Duration)>,
 
     // Pertinent state from the TransportParameters supplied by the peer
     initial_max_stream_data_uni: VarInt,
@@ -186,6 +197,10 @@ impl StreamsState {
             unacked_data: 0,
             send_window,
             stream_receive_window: stream_receive_window.into(),
+            initial_stream_receive_window: initial_stream_receive_window(stream_receive_window)
+                .into(),
+            grown_windows: 0,
+            last_received: None,
             initial_max_stream_data_uni: 0u32.into(),
             initial_max_stream_data_bidi_local: 0u32.into(),
             initial_max_stream_data_bidi_remote: 0u32.into(),
@@ -267,7 +282,7 @@ impl StreamsState {
         let Some(rs) = self
             .recv
             .get_mut(&id)
-            .map(get_or_insert_recv(self.stream_receive_window))
+            .map(get_or_insert_recv(self.initial_stream_receive_window))
         else {
             trace!("dropping frame for closed stream");
             return Ok(ShouldTransmit(false));
@@ -326,7 +341,7 @@ impl StreamsState {
         let Some(rs) = self
             .recv
             .get_mut(&id)
-            .map(get_or_insert_recv(self.stream_receive_window))
+            .map(get_or_insert_recv(self.initial_stream_receive_window))
         else {
             trace!("received RESET_STREAM on closed stream");
             return Ok(ShouldTransmit(false));
@@ -511,7 +526,7 @@ impl StreamsState {
                 continue;
             }
 
-            let (max, _) = rs.max_stream_data(self.stream_receive_window);
+            let (max, _) = rs.max_stream_data();
             rs.record_sent_max_stream_data(max);
             builder.write_frame(frame::MaxStreamData { id, offset: max }, stats);
         }
@@ -962,8 +977,31 @@ impl StreamsState {
         }
     }
 
-    pub(super) fn stream_recv_freed(&mut self, id: StreamId, recv: StreamRecv) {
-        self.free_recv.push(recv.free(self.stream_receive_window));
+    /// Records when stream data arrived; stream windows grow by the rate it is read at
+    pub(crate) fn on_stream_data(&mut self, now: Instant, rtt: Duration) {
+        self.last_received = Some((now, rtt));
+    }
+
+    /// Grows the window of `recv` if it limits throughput and the shared budget allows it
+    pub(super) fn grow_window(&mut self, recv: &mut Recv) {
+        let Some((now, rtt)) = self.last_received else {
+            return;
+        };
+        let budget = (self.receive_window / 2).saturating_sub(self.grown_windows);
+        self.grown_windows += recv.grow_window(now, rtt, self.stream_receive_window, budget);
+    }
+
+    /// Returns a stream's share of the growth budget
+    pub(super) fn release_grown_window(&mut self, bytes: u64) {
+        self.grown_windows -= bytes;
+    }
+
+    pub(super) fn stream_recv_freed(&mut self, id: StreamId, mut recv: StreamRecv) {
+        if let Some(open) = recv.as_open_recv_mut() {
+            self.grown_windows -= open.take_borrowed();
+        }
+        self.free_recv
+            .push(recv.free(self.initial_stream_receive_window));
         self.stream_freed(id, StreamHalf::Recv);
     }
 
@@ -978,6 +1016,16 @@ impl StreamsState {
         }
     }
 }
+
+/// The window a stream starts with when it may grow up to `stream_receive_window`
+///
+/// The default `stream_receive_window` is no larger than this, so growth only happens on endpoints
+/// configured with more.
+pub(crate) fn initial_stream_receive_window(stream_receive_window: VarInt) -> VarInt {
+    stream_receive_window.min(INITIAL_STREAM_WINDOW)
+}
+
+const INITIAL_STREAM_WINDOW: VarInt = VarInt::from_u32(1_250_000);
 
 #[inline]
 pub(super) fn get_or_insert_send(
@@ -2282,6 +2330,150 @@ mod tests {
             assert!(client.recv.is_empty());
             assert!(client.send.is_empty());
         }
+    }
+
+    /// The initial window
+    const W: u64 = INITIAL_STREAM_WINDOW.into_inner();
+    const RTT: Duration = Duration::from_millis(100);
+
+    /// 16 initial windows per stream and 64 per connection
+    fn make_growing() -> StreamsState {
+        StreamsState::new(
+            Side::Client,
+            128u32.into(),
+            128u32.into(),
+            W,
+            (64 * W as u32).into(),
+            (16 * W as u32).into(),
+            true,
+        )
+    }
+
+    fn fill(s: &mut StreamsState, id: StreamId, offset: u64, now: Instant) {
+        s.on_stream_data(now, RTT);
+        let _ = s
+            .received(
+                frame::Stream {
+                    id,
+                    offset,
+                    fin: false,
+                    data: Bytes::from(alloc::vec![0; W as usize]),
+                },
+                W as usize,
+            )
+            .unwrap();
+    }
+
+    fn read_all(s: &mut StreamsState, id: StreamId) {
+        let mut pending = Retransmits::default();
+        let mut recv = RecvStream {
+            id,
+            state: s,
+            pending: &mut pending,
+        };
+        let mut chunks = recv.read(true).unwrap();
+        while let Ok(Some(_)) = chunks.next(usize::MAX) {}
+        let _ = chunks.finalize();
+        // What the MAX_DATA and MAX_STREAM_DATA frames would record
+        s.sent_max_data = s.local_max_data.try_into().unwrap();
+        let rs = s.recv.get_mut(&id).unwrap().as_mut().unwrap();
+        let rs = rs.as_open_recv_mut().unwrap();
+        let (max, _) = rs.max_stream_data();
+        rs.record_sent_max_stream_data(max);
+    }
+
+    /// The credit the peer holds on a stream whose data has all been read
+    fn window(s: &StreamsState, id: StreamId) -> u64 {
+        let rs = s.recv[&id].as_ref().unwrap().as_open_recv().unwrap();
+        rs.max_stream_data().0 - rs.assembler.bytes_read()
+    }
+
+    /// Delivers and reads `count` initial windows, one per `interval`
+    fn stream_through(s: &mut StreamsState, id: StreamId, count: u64, interval: Duration) {
+        let start = Instant::now();
+        for i in 0..count {
+            fill(s, id, i * W, start + interval * i as u32);
+            read_all(s, id);
+        }
+    }
+
+    #[test]
+    fn window_grows_to_the_limit_while_read_fast() {
+        let mut s = make_growing();
+        let id = StreamId::new(Side::Server, Dir::Uni, 0);
+        fill(&mut s, id, 0, Instant::now());
+        assert_eq!(window(&s, id), W, "a new stream starts small");
+        let id = StreamId::new(Side::Server, Dir::Uni, 1);
+        stream_through(&mut s, id, 64, RTT / 20);
+        assert_eq!(window(&s, id), 16 * W);
+        assert_eq!(s.grown_windows, 15 * W);
+    }
+
+    #[test]
+    fn window_does_not_grow_while_read_slowly() {
+        let mut s = make_growing();
+        let id = StreamId::new(Side::Server, Dir::Uni, 0);
+        stream_through(&mut s, id, 64, RTT * 10);
+        assert_eq!(window(&s, id), W);
+        assert_eq!(s.grown_windows, 0);
+    }
+
+    #[test]
+    fn grown_windows_leave_connection_credit() {
+        let mut s = make_growing();
+        for i in 0..8 {
+            let id = StreamId::new(Side::Server, Dir::Uni, i);
+            stream_through(&mut s, id, 64, RTT / 20);
+        }
+        let total: u64 = (0..8)
+            .map(|i| window(&s, StreamId::new(Side::Server, Dir::Uni, i)))
+            .sum();
+        assert_eq!(s.grown_windows, 32 * W, "half of the connection window");
+        assert_eq!(total, (32 + 8) * W);
+    }
+
+    #[test]
+    fn closed_streams_return_their_growth() {
+        let mut s = make_growing();
+        let id = |i| StreamId::new(Side::Server, Dir::Uni, i);
+        for i in 0..2 {
+            stream_through(&mut s, id(i), 64, RTT / 20);
+        }
+        assert_eq!(s.grown_windows, 30 * W);
+
+        // Stopped by us, then reset by the peer: returned once.
+        let mut pending = Retransmits::default();
+        RecvStream {
+            id: id(0),
+            state: &mut s,
+            pending: &mut pending,
+        }
+        .stop(0u32.into())
+        .unwrap();
+        assert_eq!(s.grown_windows, 15 * W);
+        let reset = |id| frame::ResetStream {
+            id,
+            error_code: 0u32.into(),
+            final_offset: (64 * W as u32).into(),
+        };
+        let _ = s.received_reset(reset(id(0))).unwrap();
+        assert_eq!(s.grown_windows, 15 * W);
+
+        // Reset by the peer, then observed by the application.
+        let _ = s.received_reset(reset(id(1))).unwrap();
+        let mut recv = RecvStream {
+            id: id(1),
+            state: &mut s,
+            pending: &mut pending,
+        };
+        let mut chunks = recv.read(true).unwrap();
+        assert!(matches!(chunks.next(1), Err(crate::ReadError::Reset(_))));
+        let _ = chunks.finalize();
+        assert_eq!(s.grown_windows, 0);
+
+        // A stream that reuses freed state starts small again.
+        fill(&mut s, id(2), 0, Instant::now());
+        assert_eq!(window(&s, id(2)), W);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use alloc::boxed::Box;
-use core::mem;
+use core::{mem, time::Duration};
 
 use thiserror::Error;
 use tracing::debug;
@@ -8,7 +8,7 @@ use super::state::get_or_insert_recv;
 use super::{ClosedStream, Retransmits, ShouldTransmit, StreamId, StreamsState};
 use crate::connection::assembler::{Assembler, Chunk, IllegalOrderedRead};
 use crate::connection::streams::state::StreamRecv;
-use crate::{TransportError, VarInt, frame, hash_map::Entry};
+use crate::{Instant, TransportError, VarInt, frame, hash_map::Entry};
 
 #[derive(Debug, Default)]
 pub(super) struct Recv {
@@ -22,6 +22,12 @@ pub(super) struct Recv {
     ///
     /// Credit for data that is read is issued by [`Chunks::finalize`] instead.
     unread_credit: u64,
+    /// Current flow control window; at least the initial one, and it never shrinks
+    window: u64,
+    /// The part of `window` borrowed from [`StreamsState`]'s shared growth budget
+    borrowed: u64,
+    /// When the current measurement of the read rate began, and `bytes_read` at that time
+    epoch: Option<(Instant, u64)>,
 }
 
 impl Recv {
@@ -33,6 +39,9 @@ impl Recv {
             end: 0,
             stopped: false,
             unread_credit: 0,
+            window: initial_max_data,
+            borrowed: 0,
+            epoch: None,
         })
     }
 
@@ -44,6 +53,54 @@ impl Recv {
         self.end = 0;
         self.stopped = false;
         self.unread_credit = 0;
+        self.window = initial_max_data;
+        self.borrowed = 0;
+        self.epoch = None;
+    }
+
+    /// Quadruples the window if the application reads fast enough for it to limit throughput
+    ///
+    /// `now` is when stream data last arrived. Growth needs more than half a window read, at more
+    /// than a quarter of a window per round trip. A stream that is not read therefore never
+    /// grows. At most `budget` bytes are added, and no growth goes past `max_window`. Returns the
+    /// number of bytes added.
+    pub(super) fn grow_window(
+        &mut self,
+        now: Instant,
+        rtt: Duration,
+        max_window: u64,
+        budget: u64,
+    ) -> u64 {
+        let bytes_read = self.assembler.bytes_read();
+        let Some((start, start_read)) = self.epoch else {
+            self.epoch = Some((now, bytes_read));
+            return 0;
+        };
+        let read = bytes_read - start_read;
+        if read <= self.window / 2 {
+            return 0;
+        }
+        self.epoch = Some((now, bytes_read));
+        // elapsed / rtt < 4 * read / window, without dividing
+        let elapsed = now.saturating_duration_since(start);
+        if elapsed.as_nanos().saturating_mul(self.window.into())
+            >= rtt.as_nanos().saturating_mul(4 * u128::from(read))
+        {
+            return 0;
+        }
+        let added = (3 * self.window)
+            .min(max_window.saturating_sub(self.window))
+            .min(budget);
+        self.window += added;
+        self.borrowed += added;
+        added
+    }
+
+    /// Gives up this stream's share of the growth budget, returning its size
+    ///
+    /// Only for streams that will be granted no further credit.
+    pub(super) fn take_borrowed(&mut self) -> u64 {
+        mem::take(&mut self.borrowed)
     }
 
     /// Process a STREAM frame
@@ -116,18 +173,18 @@ impl Recv {
     /// transmission of the value is recommended. If the boolean value is
     /// `false` the new window should only be transmitted if a previous transmission
     /// had failed.
-    pub(super) fn max_stream_data(&mut self, stream_receive_window: u64) -> (u64, ShouldTransmit) {
-        let max_stream_data = self.assembler.bytes_read() + stream_receive_window;
+    pub(super) fn max_stream_data(&self) -> (u64, ShouldTransmit) {
+        let max_stream_data = self.assembler.bytes_read() + self.window;
 
         // Only announce a window update if it's significant enough
         // to make it worthwhile sending a MAX_STREAM_DATA frame.
-        // We use here a fraction of the configured stream receive window to make
+        // We use here a fraction of the stream's receive window to make
         // the decision, and accommodate for streams using bigger windows requiring
         // less updates. A fixed size would also work - but it would need to be
-        // smaller than `stream_receive_window` in order to make sure the stream
+        // smaller than the window in order to make sure the stream
         // does not get stuck.
         let diff = max_stream_data - self.sent_max_stream_data;
-        let transmit = self.can_send_flow_control() && diff >= (stream_receive_window / 8);
+        let transmit = self.can_send_flow_control() && diff >= (self.window / 8);
         (max_stream_data, ShouldTransmit(transmit))
     }
 
@@ -290,12 +347,15 @@ impl<'a> Chunks<'a> {
             Entry::Vacant(_) => return Err(ReadableError::ClosedStream),
         };
 
-        let mut recv =
-            match get_or_insert_recv(streams.stream_receive_window)(entry.get_mut()).stopped {
-                true => return Err(ReadableError::ClosedStream),
-                false => entry.remove().unwrap().into_inner(), /* this can't fail due to the
-                                                                * previous get_or_insert_with */
-            };
+        let mut recv = match get_or_insert_recv(streams.initial_stream_receive_window)(
+            entry.get_mut(),
+        )
+        .stopped
+        {
+            true => return Err(ReadableError::ClosedStream),
+            false => entry.remove().unwrap().into_inner(), /* this can't fail due to the
+                                                            * previous get_or_insert_with */
+        };
 
         recv.assembler.ensure_ordering(ordered)?;
         Ok(Self {
@@ -453,7 +513,8 @@ impl<'a> Chunks<'a> {
 
         // If the stream hasn't finished, we may need to issue stream-level flow control credit
         if let ChunksState::Readable(mut rs) = state {
-            let (_, max_stream_data) = rs.max_stream_data(self.streams.stream_receive_window);
+            self.streams.grow_window(&mut rs);
+            let (_, max_stream_data) = rs.max_stream_data();
             should_transmit |= max_stream_data.0;
             if max_stream_data.0 {
                 self.pending.max_stream_data.insert(self.id);
@@ -574,7 +635,7 @@ mod tests {
             "full connection flow control credit is issued by stop"
         );
 
-        let (max_stream_data, transmit) = s.max_stream_data(RECV_WINDOW);
+        let (max_stream_data, transmit) = s.max_stream_data();
         assert!(!transmit.should_transmit());
         assert_eq!(
             max_stream_data, RECV_WINDOW,
@@ -599,7 +660,7 @@ mod tests {
         assert_eq!(new_bytes, RECV_WINDOW - (INITIAL_OFFSET + INITIAL_BYTES));
         assert!(!is_closed);
 
-        let (max_stream_data, transmit) = s.max_stream_data(RECV_WINDOW);
+        let (max_stream_data, transmit) = s.max_stream_data();
         assert!(!transmit.should_transmit());
         assert_eq!(
             max_stream_data, RECV_WINDOW,
@@ -626,7 +687,7 @@ mod tests {
         );
         assert!(!is_closed);
 
-        let (max_stream_data, transmit) = s.max_stream_data(RECV_WINDOW);
+        let (max_stream_data, transmit) = s.max_stream_data();
         assert!(!transmit.should_transmit());
         assert_eq!(
             max_stream_data, RECV_WINDOW,
