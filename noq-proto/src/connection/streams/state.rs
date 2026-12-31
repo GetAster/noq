@@ -358,6 +358,7 @@ impl StreamsState {
             return Ok(ShouldTransmit(false));
         }
         let credit = rs.take_unread_credit();
+        self.grown_windows -= rs.take_borrowed();
         let stopped = rs.stopped;
         let end = rs.end;
         if stopped {
@@ -2365,6 +2366,10 @@ mod tests {
     }
 
     fn read_all(s: &mut StreamsState, id: StreamId) {
+        read_some(s, id, usize::MAX);
+    }
+
+    fn read_some(s: &mut StreamsState, id: StreamId, mut max: usize) {
         let mut pending = Retransmits::default();
         let mut recv = RecvStream {
             id,
@@ -2372,7 +2377,11 @@ mod tests {
             pending: &mut pending,
         };
         let mut chunks = recv.read(true).unwrap();
-        while let Ok(Some(_)) = chunks.next(usize::MAX) {}
+        while max > 0
+            && let Ok(Some(chunk)) = chunks.next(max)
+        {
+            max -= chunk.bytes.len();
+        }
         let _ = chunks.finalize();
         // What the MAX_DATA and MAX_STREAM_DATA frames would record
         s.sent_max_data = s.local_max_data.try_into().unwrap();
@@ -2419,6 +2428,44 @@ mod tests {
     }
 
     #[test]
+    fn window_does_not_grow_while_bursts_are_read_in_pieces() {
+        let mut s = make_growing();
+        let id = StreamId::new(Side::Server, Dir::Uni, 0);
+        let start = Instant::now();
+        for i in 0..40 {
+            fill(&mut s, id, i * W, start + RTT * 600 * i as u32);
+            for _ in 0..10 {
+                read_some(&mut s, id, W as usize / 10);
+            }
+        }
+        assert_eq!(window(&s, id), W);
+        assert_eq!(s.grown_windows, 0);
+    }
+
+    #[test]
+    fn finished_stream_does_not_grow() {
+        let mut s = make_growing();
+        let id = StreamId::new(Side::Server, Dir::Uni, 0);
+        let start = Instant::now();
+        fill(&mut s, id, 0, start);
+        read_some(&mut s, id, 1);
+        s.on_stream_data(start + RTT, RTT);
+        let _ = s
+            .received(
+                frame::Stream {
+                    id,
+                    offset: W,
+                    fin: true,
+                    data: Bytes::new(),
+                },
+                0,
+            )
+            .unwrap();
+        read_some(&mut s, id, W as usize - 2);
+        assert_eq!(s.grown_windows, 0);
+    }
+
+    #[test]
     fn grown_windows_leave_connection_credit() {
         let mut s = make_growing();
         for i in 0..8 {
@@ -2459,8 +2506,9 @@ mod tests {
         let _ = s.received_reset(reset(id(0))).unwrap();
         assert_eq!(s.grown_windows, 15 * W);
 
-        // Reset by the peer, then observed by the application.
+        // Reset by the peer: returned before the application observes it, and only once.
         let _ = s.received_reset(reset(id(1))).unwrap();
+        assert_eq!(s.grown_windows, 0);
         let mut recv = RecvStream {
             id: id(1),
             state: &mut s,

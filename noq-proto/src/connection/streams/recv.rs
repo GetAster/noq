@@ -60,8 +60,9 @@ impl Recv {
 
     /// Quadruples the window if the application reads fast enough for it to limit throughput
     ///
-    /// `now` is when stream data last arrived. Growth needs more than half a window read, at more
-    /// than a quarter of a window per round trip. A stream that is not read therefore never
+    /// `now` is when stream data last arrived, so it stands still while a buffered burst is read.
+    /// The rate is therefore measured over at least one round trip. Growth needs more than half a
+    /// window read, at more than a quarter of a window per round trip. A stream that is not read therefore never
     /// grows. At most `budget` bytes are added, and no growth goes past `max_window`. Returns the
     /// number of bytes added.
     pub(super) fn grow_window(
@@ -71,18 +72,21 @@ impl Recv {
         max_window: u64,
         budget: u64,
     ) -> u64 {
+        if !self.can_send_flow_control() {
+            return 0;
+        }
         let bytes_read = self.assembler.bytes_read();
         let Some((start, start_read)) = self.epoch else {
             self.epoch = Some((now, bytes_read));
             return 0;
         };
         let read = bytes_read - start_read;
-        if read <= self.window / 2 {
+        let elapsed = now.saturating_duration_since(start);
+        if read <= self.window / 2 || elapsed < rtt {
             return 0;
         }
         self.epoch = Some((now, bytes_read));
         // elapsed / rtt < 4 * read / window, without dividing
-        let elapsed = now.saturating_duration_since(start);
         if elapsed.as_nanos().saturating_mul(self.window.into())
             >= rtt.as_nanos().saturating_mul(4 * u128::from(read))
         {
@@ -98,7 +102,7 @@ impl Recv {
 
     /// Gives up this stream's share of the growth budget, returning its size
     ///
-    /// Only for streams that will be granted no further credit.
+    /// Only for streams that hold no data and will be granted no further credit.
     pub(super) fn take_borrowed(&mut self) -> u64 {
         mem::take(&mut self.borrowed)
     }
