@@ -128,9 +128,9 @@ impl TransportConfig {
     /// This is an upper bound. A stream starts with at most 1.25 MB, and its window grows towards
     /// this value while the application reads fast enough for the window to limit throughput. All
     /// streams together may grow by half of `receive_window`, so streams that are no longer read
-    /// leave room for the others. A stream keeps its share until it ends, also while idle, because
-    /// credit given to the peer cannot be taken back. A single stream reaches this value only if
-    /// `receive_window` is about twice as large.
+    /// leave room for the others. Windows do not shrink, so a stream keeps its share until it ends,
+    /// also while idle. A single stream reaches this value only if `receive_window` is about twice
+    /// as large.
     ///
     /// This should be set to at least the expected connection latency multiplied by the maximum
     /// desired throughput. Setting this smaller than `receive_window` helps ensure that a single

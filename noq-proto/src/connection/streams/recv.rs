@@ -62,9 +62,9 @@ impl Recv {
     ///
     /// `now` is when stream data last arrived, so it stands still while a buffered burst is read.
     /// The rate is therefore measured over at least one round trip. Growth needs more than half a
-    /// window read, at more than a quarter of a window per round trip. A stream that is not read therefore never
-    /// grows. At most `budget` bytes are added, and no growth goes past `max_window`. Returns the
-    /// number of bytes added.
+    /// window read, at more than a quarter of a window per round trip. A stream that is not read
+    /// therefore never grows. At most `budget` bytes are added, and no growth goes past
+    /// `max_window`. Returns the number of bytes added.
     pub(super) fn grow_window(
         &mut self,
         now: Instant,
