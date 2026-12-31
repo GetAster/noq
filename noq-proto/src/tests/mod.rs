@@ -2311,6 +2311,61 @@ fn conn_flow_control() {
     );
 }
 
+/// Streams that grew their windows and are then no longer read leave credit for the others
+#[test]
+fn formerly_fast_streams_do_not_block_others() {
+    const STREAMS: usize = 4;
+    const STREAM_WINDOW: u32 = 4_000_000;
+    let mut transport = TransportConfig::default();
+    transport
+        .stream_receive_window(STREAM_WINDOW.into())
+        // What the stalled streams would use up if all could grow fully
+        .receive_window((STREAMS as u32 * STREAM_WINDOW).into())
+        .send_window(100_000_000);
+    let mut pair = ConnPair::builder()
+        .with_latency(Duration::from_millis(50))
+        .with_transport_cfg(transport)
+        .connect();
+    let chunk = vec![0xAB; 1_000_000];
+    // Writes until the peer's credit is used up; returns the number of bytes accepted.
+    let fill = |pair: &mut ConnPair, id| {
+        let mut sent = 0;
+        while let Ok(n) = pair.send_stream(Client, id).write(&chunk) {
+            sent += n;
+        }
+        sent
+    };
+
+    let mut ids = Vec::new();
+    let mut held = 0;
+    for _ in 0..STREAMS {
+        let id = pair.streams(Client).open(Dir::Uni).unwrap();
+        for _ in 0..6 {
+            fill(&mut pair, id);
+            pair.drive();
+            let mut recv = pair.recv_stream(Server, id);
+            let mut chunks = recv.read(true).unwrap();
+            while let Ok(Some(_)) = chunks.next(usize::MAX) {}
+            let _ = chunks.finalize();
+            pair.drive();
+        }
+        ids.push(id);
+    }
+    for &id in &ids {
+        held += fill(&mut pair, id);
+        pair.drive();
+    }
+    assert!(held > STREAMS * 1_250_000, "windows never grew: {held}");
+
+    let id = pair.streams(Client).open(Dir::Uni).unwrap();
+    assert_eq!(pair.send_stream(Client, id).write(b"hello"), Ok(5));
+    pair.drive();
+    let mut recv = pair.recv_stream(Server, id);
+    let mut chunks = recv.read(true).unwrap();
+    assert_eq!(&chunks.next(usize::MAX).unwrap().unwrap().bytes[..], b"hello");
+    let _ = chunks.finalize();
+}
+
 #[test]
 fn stop_opens_bidi() {
     let _guard = subscribe();
