@@ -48,7 +48,7 @@ noq-udp   = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "cc9635298090
 noq-proto = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "cc9635298090a6659ab72b9feb5a0d8cebee8abf" }
 ```
 
-The Aster iroh fork pins noq in its own `[patch.crates-io]` (see the iroh fork's ledger, row 3), and the iroh-blobs, iroh-docs, iroh-gossip and iroh-util forks pin it in theirs. Those blocks name 1.7.1004's commit (`cc9635298`): iroh 1.7.1002-p1 and the re-pinned iroh-util, iroh-gossip, iroh-blobs and iroh-docs, whose tags come with the next Aster release. Salvo 1.3.1004 pins the same commit for its `quinn` alias and vendored h3-quinn.
+The Aster iroh fork pins noq in its own `[patch.crates-io]` (see the iroh fork's ledger, row 3), and the iroh-blobs, iroh-docs, iroh-gossip and iroh-util forks pin it in theirs. Those blocks name 1.7.1004's commit (`cc9635298`): iroh 1.7.1002-p1 and the re-pinned iroh-util, iroh-gossip, iroh-blobs and iroh-docs (2027-01-01). Salvo 1.3.1005 pins the same commit for its `quinn` alias and vendored h3-quinn.
 
 ### `upgrade/noq-v1.7.0` stack
 
