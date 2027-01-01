@@ -23,9 +23,9 @@ Historical and current tag schemes in this repository:
 |---|---|
 | Upstream base | `noq-v1.7.0` (`192aa482b8f4cdbf39f97b757cebb6b4a787f023`) |
 | Integration branch | `upgrade/noq-v1.7.0` |
-| Tag | `aster-noq-v1.7.1003` (previous pin `aster-noq-v1.7.1002`) |
-| Pinned commit | `71a6469cde3a66c83efedb1be2b0923bc4fd437a` |
-| Crate version | 1.7.1003 |
+| Tag | `aster-noq-v1.7.1004` (previous pin `aster-noq-v1.7.1003`) |
+| Pinned commit | `cc9635298090a6659ab72b9feb5a0d8cebee8abf` |
+| Crate version | 1.7.1004 |
 | Crates | `noq`, `noq-udp`, `noq-proto` (all three published to the Aster registry) |
 | Source repository | `https://forge.emrul.dev/Aster/noq.git` |
 
@@ -43,12 +43,12 @@ Bootstrap pin block for source-tree builds (consumers install a versioned Aster 
 
 ```toml
 [patch.crates-io]
-noq       = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "71a6469cde3a66c83efedb1be2b0923bc4fd437a" }
-noq-udp   = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "71a6469cde3a66c83efedb1be2b0923bc4fd437a" }
-noq-proto = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "71a6469cde3a66c83efedb1be2b0923bc4fd437a" }
+noq       = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "cc9635298090a6659ab72b9feb5a0d8cebee8abf" }
+noq-udp   = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "cc9635298090a6659ab72b9feb5a0d8cebee8abf" }
+noq-proto = { git = "https://forge.emrul.dev/Aster/noq.git", rev = "cc9635298090a6659ab72b9feb5a0d8cebee8abf" }
 ```
 
-The Aster iroh fork pins noq in its own `[patch.crates-io]` (see the iroh fork's ledger, row 3), and the iroh-blobs, iroh-docs, iroh-gossip and iroh-util forks pin it in theirs. Those blocks name 1.7.1003's commit (`71a6469cd`): iroh 1.7.1001-p2 and the re-pinned iroh-util, iroh-gossip, iroh-blobs and iroh-docs (2026-12-15). Salvo 1.3.1003 pins the same commit for its `quinn` alias and vendored h3-quinn.
+The Aster iroh fork pins noq in its own `[patch.crates-io]` (see the iroh fork's ledger, row 3), and the iroh-blobs, iroh-docs, iroh-gossip and iroh-util forks pin it in theirs. Those blocks name 1.7.1004's commit (`cc9635298`): iroh 1.7.1002-p1 and the re-pinned iroh-util, iroh-gossip, iroh-blobs and iroh-docs, whose tags come with the next Aster release. Salvo 1.3.1004 pins the same commit for its `quinn` alias and vendored h3-quinn.
 
 ### `upgrade/noq-v1.7.0` stack
 
@@ -91,6 +91,11 @@ Every patch of the 1.6 line except rows 33 and 34, which upstream absorbed (see 
 | `9b43192da` | test(proto): exercise BBRv3 sparse-to-bulk QUIC transitions |
 | `b363c2e1a` | fix(bbr3): update the model from a complete ACK sample |
 | `71a6469cd` | chore: release noq 1.7.1003 |
+| `6b70e8074` | fix(bbr3): mark the connection app-limited throughout PROBE_RTT |
+| `db8a51b09` | feat(streams): grow a stream's receive window while it is read |
+| `ad4377b59` | fix(streams): measure the read rate over a round trip before growing |
+| `a32bb03f7` | docs(streams): state that windows do not shrink |
+| `cc9635298` | chore: release noq 1.7.1004 |
 
 ### `upgrade/noq-v1.6.0` stack (previous line)
 
@@ -230,6 +235,8 @@ Row numbers are stable patch ids shared across Aster's iroh-family forks (iroh, 
 | `retry-tag-backend` | `fix/retry-tag-provider` (based on `noq-v1.7.0`; topic commit `5d19abb85`) | The RFC 9001 §5.8 Retry integrity tag is computed with the crate's linked crypto backend (`ring` or `aws-lc-rs`, chosen the way `ring_like` chooses) instead of RustCrypto `aes-gcm`. rustls exposes no way to build a 16-byte packet key from raw bytes, so the rustls provider object itself cannot be used for the fixed Retry key. `aes-gcm` becomes an opt-in feature for rustls builds with neither backend; a rustls build with none of the three is a compile error naming them. Files: `noq-proto/Cargo.toml`, `noq-proto/src/crypto.rs`, `noq-proto/src/crypto/rustls.rs`. | Removes a second, non-provider AES-GCM implementation from every Aster build (FIPS inventory): Aster's lock drops `aes-gcm` 0.11, `aes`, `ctr`, `ghash` and `polyval`. | `5d19abb85` / `273667c24` on `upgrade/noq-v1.7.0` | carried (1.7.1002, `aster-noq-v1.7.1002`) | Low conflict risk: one function family in `crypto/rustls.rs` and the feature lines. Validation: noq-proto 475 passed on both `rustls,aws-lc-rs` and `rustls,ring`; the RFC 9001 Appendix A.4 test fails when the sealed associated data is changed (`stateless_retry` and `retry_token_expired` fail too) and when verify accepts any tag; workspace suite at `7f499557a`: 584 passed, 0 failed; library Clippy clean for rustls with `aes-gcm`. `--all-targets` Clippy fails for a rustls build without a backend, which is already so at `noq-v1.7.0` (the tests need a backend). Drop when an upstream release computes the Retry tag without a second AES-GCM implementation. |
 | `bbr3-renew-app-limited-marker` | `fix/bbr3-renew-app-limited-marker` (based on the assembled Noq 1.7.1002 stack, `7f499557a`) | Renew the application-limited marker when an ACK expires the old marker and the sender is still application-limited. | Stand-in for upstream [n0-computer/noq#852](https://github.com/n0-computer/noq/issues/852). Sparse request/response traffic could otherwise establish a false bandwidth plateau and throttle the next bulk response. | `0433f462d` + `dfd78ffac` / `0c11bbdfe` + `9b43192da` on `upgrade/noq-v1.7.0`, both cherry-picked with `-x` | carried (1.7.1003, `aster-noq-v1.7.1003`) | Four named callback and QUIC regressions passed from a clean integration target on 2026-12-15. The simulated 1 MiB response after 25 small echoes dropped from 1,225 ms to 153 ms with zero loss. Upstream work `b9756a222` and `4b246b244` separates starvation notification and ACK expiry. Drop this backport once a new base has equivalent behavior and the regressions pass. |
 | `bbr3-ack-sampling` | `fix/bbr3-ack-sampling` (based on assembled `9b43192da`, after `bbr3-renew-app-limited-marker`) | Update BBR once per complete ACK using rate, timing and the application-limited flag from one sample. Keep loss feedback on its own packet and finish Retry’s inferred ACK. | Stand-in for [moq-dev/noq#4](https://github.com/moq-dev/noq/pull/4), carried on the upstream Noq BBR branch as `efcb5c3cb` with independent loss sampling in `772477ba3`. The preceding release could pair the current packet’s flag with the previous sample’s delivery rate. | `c3fcd499a` / `b363c2e1a` on `upgrade/noq-v1.7.0` (cherry-picked with `-x`) | carried (1.7.1003, `aster-noq-v1.7.1003`) | Three production callback regressions fail on `9b43192da` and pass at 1.7.1003. They cover single and grouped ACKs, invalid sampling intervals and exactly-once window growth. Drop the backport when the new base passes those regressions and the QUIC recovery and Retry tests. |
+| `bbr3-probe-rtt-app-limited` | On the assembled 1.7.1003 stack | Mark the connection app-limited for all of PROBE_RTT, as the BBRv3 draft says. | Without it, samples taken while the window is held down count as the path's real rate. | `6b70e8074` on `upgrade/noq-v1.7.0` | carried (1.7.1004, `aster-noq-v1.7.1004`) | Conformance to the draft. Drop it when upstream marks PROBE_RTT. |
+| `stream-window-growth` | On the assembled 1.7.1003 stack | A stream starts with a receive window of at most 1.25 MB, which grows to the configured one while the stream is read. Together, streams grow by at most half of the connection window. Windows do not shrink. | Four streams that nobody read used up the connection window at Aster's defaults and stopped every other stream. | `db8a51b09`, `ad4377b59`, `a32bb03f7` on `upgrade/noq-v1.7.0` | carried (1.7.1004, `aster-noq-v1.7.1004`) | By the arithmetic, unread streams still fill a 64 MiB connection window at about 53, or about 26 once the growth is used up. |
 
 Bookkeeping and documentation commits (not needed at runtime):
 
@@ -348,7 +355,11 @@ Before the current branch model, fork `main` mirrored upstream `main` and was re
 
 ## History
 
-### 1.7.1003 (2026-12-15), current tag
+### 1.7.1004 (2027-01-01), current tag
+
+`cc9635298` on `upgrade/noq-v1.7.0`: 1.7.1003 plus `bbr3-probe-rtt-app-limited` (`6b70e8074`), `stream-window-growth` (`db8a51b09`, `ad4377b59`, `a32bb03f7`) and the release commit. `cargo test --locked --workspace --exclude fuzz` at this commit: 604 passed, 0 failed on Linux; 600 passed, 0 failed on Windows. Not in the registry until the next Aster release.
+
+### 1.7.1003 (2026-12-15)
 
 `71a6469cd` on `upgrade/noq-v1.7.0`: 1.7.1002 plus `bbr3-renew-app-limited-marker` (`0c11bbdfe`, `9b43192da`), `bbr3-ack-sampling` (`b363c2e1a`) and the release commit. The locked optimized build passed for `noq`, `noq-proto` and `noq-udp`. The locked suite passed 591 tests with six ignored, including all seven marker and ACK-sampling regressions. Scoped formatting and protocol Clippy with warnings denied passed. Released with an iroh re-pin (1.7.1001-p2), the satellite re-pins (iroh-util `-p12`, iroh-gossip `-p10`, iroh-blobs `-p5`, iroh-docs `-p5`) and Salvo 1.3.1003.
 
